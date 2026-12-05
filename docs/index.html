@@ -1,0 +1,212 @@
+<!DOCTYPE html>
+<html lang="he" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>השוואת סל קניות</title>
+<style>
+  :root { --bg:#f6f7f9; --card:#fff; --ink:#1d232b; --muted:#6b7480; --line:#e3e6ea; --accent:#1f6feb; --good:#127a3a; --goodbg:#e4f5ea; --warn:#9a5b00; }
+  * { box-sizing: border-box; }
+  body { margin:0; font-family: system-ui, -apple-system, "Segoe UI", Arial, sans-serif; background:var(--bg); color:var(--ink); font-size:16px; }
+  header { background:var(--card); border-bottom:1px solid var(--line); padding:14px 16px; }
+  header h1 { margin:0; font-size:20px; }
+  header .meta { color:var(--muted); font-size:13px; margin-top:4px; }
+  main { max-width:900px; margin:0 auto; padding:12px; display:grid; gap:12px; }
+  section { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:12px; }
+  h2 { font-size:17px; margin:0 0 10px; }
+  input[type=search] { width:100%; padding:12px; font-size:17px; border:1px solid var(--line); border-radius:8px; }
+  .results { margin-top:8px; display:grid; gap:6px; }
+  .res { display:flex; gap:8px; align-items:center; border:1px solid var(--line); border-radius:8px; padding:8px; }
+  .res .info { flex:1; min-width:0; }
+  .res .name { font-weight:600; }
+  .res .sub, .small { color:var(--muted); font-size:13px; }
+  .prices { display:flex; flex-wrap:wrap; gap:4px 10px; font-size:13px; margin-top:3px; }
+  .prices .min { color:var(--good); font-weight:700; }
+  button { font:inherit; border:1px solid var(--line); background:#fff; border-radius:8px; padding:6px 10px; cursor:pointer; }
+  button.primary { background:var(--accent); color:#fff; border-color:var(--accent); }
+  button.add { font-size:20px; width:42px; height:42px; padding:0; }
+  .table-wrap { overflow-x:auto; }
+  table { border-collapse:collapse; width:100%; font-size:14px; }
+  th, td { border-bottom:1px solid var(--line); padding:7px 6px; text-align:right; vertical-align:middle; }
+  th { background:#fafbfc; font-weight:600; }
+  td.num, th.num { text-align:center; white-space:nowrap; }
+  td.cheap { background:var(--goodbg); color:var(--good); font-weight:700; }
+  td.missing { color:var(--muted); }
+  tfoot td { font-weight:700; }
+  tr.best-row td.best { background:var(--goodbg); color:var(--good); }
+  .qty { display:inline-flex; align-items:center; gap:4px; }
+  .qty button { padding:2px 8px; }
+  .winner { margin-top:10px; padding:10px; border-radius:8px; background:var(--goodbg); color:var(--good); font-weight:600; }
+  .warn { color:var(--warn); font-size:13px; margin-top:6px; }
+  .row { display:flex; gap:8px; flex-wrap:wrap; margin-top:10px; }
+  .empty { color:var(--muted); }
+</style>
+</head>
+<body>
+<header>
+  <h1>🛒 השוואת סל קניות</h1>
+  <div class="meta" id="meta">טוען מחירים…</div>
+</header>
+<main>
+  <section>
+    <h2>הוספת מוצר</h2>
+    <input type="search" id="q" placeholder="חפש מוצר, למשל: קוטג' 5%" autocomplete="off">
+    <div class="results" id="results"></div>
+  </section>
+
+  <section>
+    <h2>הסל וההשוואה</h2>
+    <div id="compare" class="empty">הסל ריק. חפש מוצרים והוסף אותם עם ➕</div>
+    <div class="row">
+      <button id="share">📤 שתף סל (קישור)</button>
+      <button id="clear">🗑️ רוקן סל</button>
+    </div>
+    <div class="small" id="shareMsg"></div>
+  </section>
+</main>
+
+<script>
+const BASKET_KEY = "basket.v1";
+let DATA = null, CONFIG = null, CHAINS = [], ITEMS = {}, INDEX = [];
+let basket = {};
+
+const norm = s => (s || "").toLowerCase().replace(/['"׳״`]/g, "").replace(/\s+/g, " ").trim();
+const fmt = n => n == null ? "—" : "₪" + n.toFixed(2);
+const esc = s => String(s).replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+
+function loadBasket() {
+  // A shared link (#b=code:qty,...) replaces the saved basket after confirmation.
+  const m = location.hash.match(/^#b=(.+)$/);
+  if (m) {
+    const shared = {};
+    for (const part of decodeURIComponent(m[1]).split(",")) {
+      const [code, q] = part.split(":");
+      if (code) shared[code] = Math.max(1, parseInt(q || "1", 10) || 1);
+    }
+    history.replaceState(null, "", location.pathname);
+    const saved = JSON.parse(localStorage.getItem(BASKET_KEY) || "{}");
+    if (!Object.keys(saved).length || confirm("לטעון את הסל ששותף איתך? (הסל הנוכחי יוחלף)")) {
+      basket = shared; saveBasket(); return;
+    }
+  }
+  basket = JSON.parse(localStorage.getItem(BASKET_KEY) || "{}");
+}
+function saveBasket() { localStorage.setItem(BASKET_KEY, JSON.stringify(basket)); }
+
+async function init() {
+  try {
+    const [d, c] = await Promise.all([
+      fetch("data/prices.json", {cache: "no-cache"}).then(r => r.json()),
+      fetch("config.json", {cache: "no-cache"}).then(r => r.json()),
+    ]);
+    DATA = d; CONFIG = c; CHAINS = d.chains; ITEMS = d.items;
+  } catch (e) {
+    document.getElementById("meta").textContent = "שגיאה בטעינת המחירים";
+    return;
+  }
+  INDEX = Object.entries(ITEMS).map(([code, e]) => [code, norm(e.n + " " + (e.m || "")), e.p.filter(p => p != null).length]);
+  const updated = new Date(DATA.updated).toLocaleString("he-IL", {dateStyle: "short", timeStyle: "short"});
+  let meta = `מחירים עודכנו: ${updated} · ${CHAINS.map(c => c.name).join(" · ")}`;
+  const stale = CHAINS.filter(c => c.stale || !c.ok).map(c => c.name);
+  if (stale.length) meta += ` · ⚠️ לא עודכן היום: ${stale.join(", ")}`;
+  document.getElementById("meta").textContent = meta;
+  loadBasket();
+  render();
+}
+
+function search(q) {
+  const words = norm(q).split(" ").filter(Boolean);
+  const box = document.getElementById("results");
+  if (!words.length || norm(q).length < 2) { box.innerHTML = ""; return; }
+  const hits = [];
+  for (const [code, text, n] of INDEX) {
+    if (words.every(w => text.includes(w))) hits.push([code, n]);
+  }
+  hits.sort((a, b) => b[1] - a[1]);  // products sold in more chains first
+  const top = hits.slice(0, 15);
+  if (!top.length) { box.innerHTML = '<div class="empty">לא נמצאו מוצרים</div>'; return; }
+  box.innerHTML = top.map(([code]) => {
+    const e = ITEMS[code];
+    const valid = e.p.filter(p => p != null);
+    const min = Math.min(...valid);
+    const prices = CHAINS.map((c, i) => `<span class="${e.p[i] === min && valid.length > 1 ? "min" : ""}">${esc(c.name.split(" ")[0])}: ${fmt(e.p[i])}</span>`).join("");
+    const inBasket = basket[code] ? ` (בסל: ${basket[code]})` : "";
+    return `<div class="res"><div class="info"><div class="name">${esc(e.n)}${inBasket}</div>
+      <div class="sub">${esc(e.m || "")} ${e.q && e.q !== "0.00" ? "· " + esc(e.q) : ""} · ברקוד ${code}</div>
+      <div class="prices">${prices}</div></div>
+      <button class="add primary" data-add="${code}" title="הוסף לסל">➕</button></div>`;
+  }).join("") + (hits.length > 15 ? `<div class="small">מוצגות 15 מתוך ${hits.length} תוצאות. כדאי לדייק את החיפוש.</div>` : "");
+}
+
+function render() {
+  const el = document.getElementById("compare");
+  const codes = Object.keys(basket).filter(c => ITEMS[c]);
+  if (!codes.length) { el.className = "empty"; el.innerHTML = "הסל ריק. חפש מוצרים והוסף אותם עם ➕"; return; }
+  el.className = "";
+  const totals = CHAINS.map(() => 0), missing = CHAINS.map(() => 0);
+  const rows = codes.map(code => {
+    const e = ITEMS[code], q = basket[code];
+    const valid = e.p.filter(p => p != null);
+    const min = valid.length ? Math.min(...valid) : null;
+    const cells = CHAINS.map((c, i) => {
+      if (e.p[i] == null) { missing[i]++; return `<td class="num missing">חסר</td>`; }
+      const t = e.p[i] * q; totals[i] += t;
+      const cheap = e.p[i] === min && valid.length > 1 ? "cheap" : "";
+      return `<td class="num ${cheap}">${fmt(t)}</td>`;
+    }).join("");
+    return `<tr><td>${esc(e.n)}<div class="small">${esc(e.m || "")}</div></td>
+      <td class="num"><span class="qty"><button data-dec="${code}">−</button>${q}<button data-inc="${code}">+</button></span></td>${cells}</tr>`;
+  }).join("");
+
+  const delivery = CHAINS.map(c => CONFIG.delivery?.[c.id] ?? null);
+  const grand = totals.map((t, i) => t + (delivery[i] || 0));
+  // Best = fewest missing items, then lowest total. Chains with an unknown
+  // delivery fee can't be compared fairly, so they compete only if no chain has a known fee.
+  const known = CHAINS.map((c, i) => delivery[i] != null);
+  const pool = CHAINS.map((c, i) => i).filter(i => known[i] || !known.some(Boolean));
+  let best = pool[0];
+  pool.forEach(i => { if (missing[i] < missing[best] || (missing[i] === missing[best] && grand[i] < grand[best])) best = i; });
+  let cheapestItems = 0;
+  CHAINS.forEach((c, i) => { if (missing[i] < missing[cheapestItems] || (missing[i] === missing[cheapestItems] && totals[i] < totals[cheapestItems])) cheapestItems = i; });
+  const head = CHAINS.map(c => `<th class="num">${esc(c.name)}</th>`).join("");
+  const foot = (label, arr, f) => `<tr class="best-row"><td colspan="2">${label}</td>${arr.map((v, i) => `<td class="num ${i === best ? "best" : ""}">${f(v, i)}</td>`).join("")}</tr>`;
+  el.innerHTML = `<div class="table-wrap"><table>
+    <thead><tr><th>מוצר</th><th class="num">כמות</th>${head}</tr></thead>
+    <tbody>${rows}</tbody>
+    <tfoot>
+      ${foot("סה״כ מוצרים", totals, v => fmt(v))}
+      ${foot("משלוח", delivery, v => v == null ? "לא ידוע" : fmt(v))}
+      ${foot("סה״כ לתשלום", grand, (v, i) => fmt(v) + (delivery[i] == null ? "*" : ""))}
+      ${foot("מוצרים חסרים", missing, v => v ? `<span style="color:var(--warn)">${v}</span>` : "0")}
+    </tfoot></table></div>
+    <div class="winner">🏆 הזול ביותר: ${esc(CHAINS[best].name)}, ${fmt(grand[best])}${missing[best] ? ` (חסרים ${missing[best]} מוצרים)` : ""}</div>
+    ${cheapestItems !== best ? `<div class="small" style="margin-top:6px">מחיר המוצרים בלבד (בלי משלוח) הכי זול ב: ${esc(CHAINS[cheapestItems].name)}, ${fmt(totals[cheapestItems])}</div>` : ""}
+    ${delivery.some(d => d == null) ? '<div class="warn">* דמי המשלוח לא ידועים ולא נכללו בסכום. רשת כזו לא נבחרת כ"זולה ביותר".</div>' : ""}
+    <div class="warn">המחירים הם מחירים רגילים, ללא מבצעים ומועדון.</div>`;
+}
+
+document.getElementById("q").addEventListener("input", e => search(e.target.value));
+document.addEventListener("click", e => {
+  const t = e.target.closest("button"); if (!t) return;
+  const d = t.dataset;
+  if (d.add) { basket[d.add] = (basket[d.add] || 0) + 1; }
+  else if (d.inc) { basket[d.inc]++; }
+  else if (d.dec) { basket[d.dec]--; if (basket[d.dec] <= 0) delete basket[d.dec]; }
+  else return;
+  saveBasket(); render(); search(document.getElementById("q").value);
+});
+document.getElementById("clear").onclick = () => { if (confirm("לרוקן את הסל?")) { basket = {}; saveBasket(); render(); } };
+document.getElementById("share").onclick = async () => {
+  const code = Object.entries(basket).map(([c, q]) => `${c}:${q}`).join(",");
+  if (!code) return;
+  const url = location.origin + location.pathname + "#b=" + encodeURIComponent(code);
+  const msg = document.getElementById("shareMsg");
+  try {
+    if (navigator.share) await navigator.share({title: "סל קניות", url});
+    else { await navigator.clipboard.writeText(url); msg.textContent = "הקישור הועתק. אפשר להדביק בוואטסאפ."; }
+  } catch { msg.textContent = url; }
+};
+init();
+</script>
+</body>
+</html>
