@@ -46,6 +46,22 @@
 <header>
   <h1>🛒 השוואת סל קניות</h1>
   <div class="meta" id="meta">טוען מחירים…</div>
+  <div class="row" style="margin-top:8px">
+    <button id="refresh">🔄 עדכן מחירים</button>
+    <span class="small" id="refreshMsg" style="align-self:center"></span>
+  </div>
+  <dialog id="tokenDlg">
+    <form method="dialog">
+      <h2>הגדרה חד-פעמית</h2>
+      <p class="small">כדי שהכפתור יוכל להפעיל עדכון, הדבק כאן את המפתח (token) שיצרת ב-GitHub.<br>
+      המפתח נשמר רק בטלפון הזה.</p>
+      <input id="tokenInput" type="password" style="width:100%;padding:10px;font-size:15px" placeholder="github_pat_..." autocomplete="off">
+      <div class="row">
+        <button value="ok" class="primary">שמור והפעל עדכון</button>
+        <button value="cancel">ביטול</button>
+      </div>
+    </form>
+  </dialog>
 </header>
 <main>
   <section>
@@ -94,10 +110,17 @@ function loadBasket() {
 function saveBasket() { localStorage.setItem(BASKET_KEY, JSON.stringify(basket)); }
 
 async function init() {
+  await loadData();
+  loadBasket();
+  render();
+}
+
+async function loadData() {
+  const t = "?t=" + Date.now();  // bypass cached copies
   try {
     const [d, c] = await Promise.all([
-      fetch("data/prices.json", {cache: "no-cache"}).then(r => r.json()),
-      fetch("config.json", {cache: "no-cache"}).then(r => r.json()),
+      fetch("data/prices.json" + t, {cache: "no-store"}).then(r => r.json()),
+      fetch("config.json" + t, {cache: "no-store"}).then(r => r.json()),
     ]);
     DATA = d; CONFIG = c; CHAINS = d.chains; ITEMS = d.items;
   } catch (e) {
@@ -110,8 +133,6 @@ async function init() {
   const stale = CHAINS.filter(c => c.stale || !c.ok).map(c => c.name);
   if (stale.length) meta += ` · ⚠️ לא עודכן היום: ${stale.join(", ")}`;
   document.getElementById("meta").textContent = meta;
-  loadBasket();
-  render();
 }
 
 function search(q) {
@@ -206,6 +227,88 @@ document.getElementById("share").onclick = async () => {
     else { await navigator.clipboard.writeText(url); msg.textContent = "הקישור הועתק. אפשר להדביק בוואטסאפ."; }
   } catch { msg.textContent = url; }
 };
+// ---------- "Update prices" button: triggers the GitHub workflow ----------
+const REPO = "tzachi9164-spec/shopping-compare";
+const WORKFLOW = "update-prices.yml";
+const TOKEN_KEY = "gh.token.v1";
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+const refreshBtn = document.getElementById("refresh");
+const refreshMsg = document.getElementById("refreshMsg");
+
+function gh(path, opts = {}) {
+  return fetch("https://api.github.com/repos/" + REPO + path, {
+    ...opts,
+    headers: {
+      "Accept": "application/vnd.github+json",
+      "Authorization": "Bearer " + localStorage.getItem(TOKEN_KEY),
+      "X-GitHub-Api-Version": "2022-11-28",
+      ...(opts.body ? {"Content-Type": "application/json"} : {}),
+    },
+  });
+}
+
+function askToken() {
+  return new Promise(resolve => {
+    const dlg = document.getElementById("tokenDlg");
+    const input = document.getElementById("tokenInput");
+    input.value = "";
+    dlg.onclose = () => {
+      const v = input.value.trim();
+      if (dlg.returnValue === "ok" && v) { localStorage.setItem(TOKEN_KEY, v); resolve(true); }
+      else resolve(false);
+    };
+    dlg.showModal();
+  });
+}
+
+async function refreshPrices() {
+  if (!localStorage.getItem(TOKEN_KEY) && !(await askToken())) return;
+  refreshBtn.disabled = true;
+  const before = DATA?.updated;
+  const started = Date.now();
+  const say = s => refreshMsg.textContent = s;
+  try {
+    say("שולח בקשת עדכון…");
+    const r = await gh(`/actions/workflows/${WORKFLOW}/dispatches`, {method: "POST", body: JSON.stringify({ref: "main"})});
+    if (r.status === 401 || r.status === 403 || r.status === 404) {
+      localStorage.removeItem(TOKEN_KEY);
+      say("❌ המפתח לא תקין או שאין לו הרשאה. לחץ שוב כדי להזין מפתח חדש.");
+      return;
+    }
+    if (!r.ok) throw new Error("dispatch " + r.status);
+
+    // 1) Wait for the download run to finish.
+    say("מוריד מחירים מהרשתות… (כדקה)");
+    let run = null;
+    for (let i = 0; i < 90; i++) {
+      await sleep(5000);
+      const j = await (await gh(`/actions/workflows/${WORKFLOW}/runs?event=workflow_dispatch&per_page=5`)).json();
+      run = (j.workflow_runs || []).find(x => new Date(x.created_at).getTime() > started - 60000);
+      if (run && run.status === "completed") break;
+    }
+    if (!run || run.status !== "completed") throw new Error("timeout");
+    if (run.conclusion !== "success") { say("❌ העדכון נכשל. נסה שוב מאוחר יותר."); return; }
+
+    // 2) Wait for the site to publish the new prices.
+    say("מפרסם את המחירים החדשים… (1–2 דקות)");
+    for (let i = 0; i < 40; i++) {
+      await sleep(8000);
+      const d = await fetch("data/prices.json?t=" + Date.now(), {cache: "no-store"}).then(r => r.json()).catch(() => null);
+      if (d && d.updated !== before) {
+        await loadData(); render(); search(document.getElementById("q").value);
+        say("✅ המחירים עודכנו");
+        return;
+      }
+    }
+    say("העדכון הסתיים. אם המחירים לא השתנו, רענן את הדף בעוד דקה.");
+  } catch (e) {
+    say("❌ שגיאה בעדכון. בדוק חיבור לאינטרנט ונסה שוב.");
+  } finally {
+    refreshBtn.disabled = false;
+  }
+}
+refreshBtn.onclick = refreshPrices;
+
 init();
 </script>
 </body>
