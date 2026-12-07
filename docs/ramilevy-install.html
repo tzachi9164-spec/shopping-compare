@@ -1,0 +1,60 @@
+<!DOCTYPE html>
+<html lang="he" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>התקנת מילוי עגלה ברמי לוי</title>
+<style>
+  body { margin:0; font-family: system-ui, -apple-system, "Segoe UI", Arial, sans-serif; background:#f6f7f9; color:#1d232b; line-height:1.6; }
+  main { max-width:700px; margin:0 auto; padding:16px; }
+  section { background:#fff; border:1px solid #e3e6ea; border-radius:10px; padding:14px; margin-bottom:12px; }
+  h1 { font-size:21px; } h2 { font-size:17px; margin:0 0 6px; }
+  .btn { display:inline-block; padding:10px 14px; border-radius:8px; background:#1f6feb; color:#fff; text-decoration:none; font-weight:600; }
+  .note { color:#9a5b00; font-size:14px; }
+  ol { padding-right:20px; }
+</style>
+</head>
+<body>
+<main>
+  <h1>🛒 מילוי עגלה אוטומטי ברמי לוי: התקנה באנדרואיד</h1>
+  <p>ההתקנה נעשית פעם אחת בלבד. אחריה, לחיצה על <b>"מלא עגלה ברמי לוי"</b> בדף ההשוואה ממלאת את העגלה באתר רמי לוי ועוצרת לפני התשלום.</p>
+
+  <section>
+    <h2>שלב 1: דפדפן Firefox</h2>
+    <p>התקן את <b>Firefox</b> מחנות Google Play. דפדפן Chrome בטלפון לא תומך בתוספים.</p>
+  </section>
+
+  <section>
+    <h2>שלב 2: התוסף Tampermonkey</h2>
+    <ol>
+      <li>ב-Firefox, פתח את התפריט (⋮) ובחר <b>תוספות</b> (Add-ons), ואז <b>גלה עוד תוספות</b>.</li>
+      <li>חפש <b>Tampermonkey</b> והוסף אותו. אם לא מצאת, אפשר להשתמש ב-<b>Violentmonkey</b>, שעובד אותו דבר.</li>
+    </ol>
+  </section>
+
+  <section>
+    <h2>שלב 3: הסקריפט</h2>
+    <p><b>פתח את הדף הזה ב-Firefox</b> ולחץ:</p>
+    <p><a class="btn" href="userscripts/ramilevy-cart.user.js">התקן את סקריפט רמי לוי</a></p>
+    <p>ייפתח מסך של Tampermonkey. לחץ <b>Install</b> (התקן).</p>
+  </section>
+
+  <section>
+    <h2>שלב 4: שימוש</h2>
+    <ol>
+      <li>ב-Firefox, היכנס לאתר רמי לוי <b>והתחבר לחשבון</b>. צריך לעשות את זה רק בפעם הראשונה.</li>
+      <li>ודא שהעגלה באתר רמי לוי <b>ריקה</b>.</li>
+      <li>פתח את <a href="./">דף ההשוואה</a> <b>ב-Firefox</b>, בנה סל ולחץ <b>"🛒 מלא עגלה ברמי לוי"</b>.</li>
+      <li>באתר רמי לוי יופיע חלון בתחתית המסך שמראה את ההתקדמות. כשמוצר אזל, בוחרים חלופה.</li>
+      <li>בסוף תגיע לעמוד התשלום עם סיכום. <b>מועד המשלוח והתשלום, ידנית.</b></li>
+    </ol>
+    <p class="note">בגרסה הראשונה, אחרי שבחרת מועד משלוח ידנית, לחץ <b>"העתק רישום"</b> ושלח את מה שהועתק ל-Claude. בעזרת זה ייבנה בחירת מועד אוטומטית. הרישום לא כולל פרטים אישיים.</p>
+  </section>
+
+  <section>
+    <h2>פרטיות</h2>
+    <p>הסקריפט פועל רק באתר רמי לוי, בתוך הדפדפן שלך. הוא משתמש בהתחברות הקיימת שלך באתר, <b>לא שומר ולא שולח את הסיסמה או פרטים אישיים לשום מקום</b>, ולא נוגע בתשלום.</p>
+  </section>
+</main>
+</body>
+</html>

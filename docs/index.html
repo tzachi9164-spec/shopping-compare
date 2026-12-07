@@ -203,7 +203,19 @@ function render() {
     <div class="winner">🏆 הזול ביותר: ${esc(CHAINS[best].name)}, ${fmt(grand[best])}${missing[best] ? ` (חסרים ${missing[best]} מוצרים)` : ""}</div>
     ${cheapestItems !== best ? `<div class="small" style="margin-top:6px">מחיר המוצרים בלבד (בלי משלוח) הכי זול ב: ${esc(CHAINS[cheapestItems].name)}, ${fmt(totals[cheapestItems])}</div>` : ""}
     ${delivery.some(d => d == null) ? '<div class="warn">* דמי המשלוח לא ידועים ולא נכללו בסכום. רשת כזו לא נבחרת כ"זולה ביותר".</div>' : ""}
-    <div class="warn">המחירים הם מחירים רגילים, ללא מבצעים ומועדון.</div>`;
+    <div class="warn">המחירים הם מחירים רגילים, ללא מבצעים ומועדון.</div>
+    <div class="row">
+      <a class="primary" href="${ramiLevyLink(codes)}" target="_blank" rel="noopener"
+         style="text-decoration:none;padding:8px 12px;border-radius:8px;background:var(--accent);color:#fff">🛒 מלא עגלה ברמי לוי</a>
+      <a href="ramilevy-install.html" class="small" style="align-self:center">איך מתקינים?</a>
+    </div>`;
+}
+
+// Link that opens Rami Levy with the basket; the userscript there fills the cart.
+function ramiLevyLink(codes) {
+  const clean = s => String(s || "").replace(/[,:#&]/g, " ").slice(0, 40);
+  const list = codes.map(c => `${c}:${basket[c]}:${clean(ITEMS[c].n)}`).join(",");
+  return "https://www.rami-levy.co.il/he#scx=" + encodeURIComponent(list);
 }
 
 document.getElementById("q").addEventListener("input", e => search(e.target.value));
