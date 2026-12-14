@@ -12,6 +12,9 @@
   header h1 { margin:0; font-size:20px; }
   header .meta { color:var(--muted); font-size:13px; margin-top:4px; }
   main { max-width:900px; margin:0 auto; padding:12px; display:grid; gap:12px; }
+  main > * { min-width:0; }  /* let wide tables scroll inside their box instead of widening the page */
+  dialog { max-height:85vh; overflow:auto; padding:12px; }
+  td button.small { font-size:12px; padding:3px 6px; margin-top:3px; }
   section { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:12px; }
   h2 { font-size:17px; margin:0 0 10px; }
   input[type=search] { width:100%; padding:12px; font-size:17px; border:1px solid var(--line); border-radius:8px; }
@@ -46,10 +49,6 @@
 <header>
   <h1>🛒 השוואת סל קניות</h1>
   <div class="meta" id="meta">טוען מחירים…</div>
-  <div class="row" style="margin-top:8px">
-    <button id="refresh">🔄 עדכן מחירים</button>
-    <span class="small" id="refreshMsg" style="align-self:center"></span>
-  </div>
   <dialog id="tokenDlg">
     <form method="dialog">
       <h2>הגדרה חד-פעמית</h2>
@@ -78,13 +77,31 @@
       <button id="clear">🗑️ רוקן סל</button>
     </div>
     <div class="small" id="shareMsg"></div>
+    <div id="refreshBox" style="display:none;margin-top:12px;border-top:1px solid var(--line);padding-top:10px">
+      <div class="small">סיימת לבנות את הסל ולבחור חלופות? רענן את המחירים לפני ההזמנה:</div>
+      <div class="row"><button id="refresh">🔄 רענן מחירים לסל</button></div>
+      <div class="small" id="refreshMsg"></div>
+    </div>
   </section>
+  <dialog id="altDlg" style="max-width:560px;width:94vw;border:1px solid var(--line);border-radius:10px">
+    <div id="altBody"></div>
+    <form method="dialog"><div class="row"><button>סגור</button></div></form>
+  </dialog>
 </main>
 
+<script src="similar.js"></script>
 <script>
 const BASKET_KEY = "basket.v1";
 let DATA = null, CONFIG = null, CHAINS = [], ITEMS = {}, INDEX = [];
 let basket = {};
+// Substitutes chosen for products a chain doesn't sell: {chainId: {code: altCode}}
+const SUBS_KEY = "subs.v1";
+let subs = JSON.parse(localStorage.getItem(SUBS_KEY) || "{}");
+function saveSubs() { localStorage.setItem(SUBS_KEY, JSON.stringify(subs)); }
+function subOf(i, code) {
+  const alt = subs[CHAINS[i].id]?.[code];
+  return alt && ITEMS[alt] && ITEMS[alt].p[i] != null ? alt : null;
+}
 
 const norm = s => (s || "").toLowerCase().replace(/['"׳״`]/g, "").replace(/\s+/g, " ").trim();
 const fmt = n => n == null ? "—" : "₪" + n.toFixed(2);
@@ -115,6 +132,7 @@ async function init() {
   render();
 }
 
+const FRESH_KEY = "prices.fresh.v1";  // {sha, updated} of prices fetched right after a refresh
 async function loadData() {
   const t = "?t=" + Date.now();  // bypass cached copies
   try {
@@ -122,11 +140,21 @@ async function loadData() {
       fetch("data/prices.json" + t, {cache: "no-store"}).then(r => r.json()),
       fetch("config.json" + t, {cache: "no-store"}).then(r => r.json()),
     ]);
-    DATA = d; CONFIG = c; CHAINS = d.chains; ITEMS = d.items;
+    CONFIG = c;
+    // The site may not have published the newest prices yet; use the newer copy from GitHub.
+    const fresh = JSON.parse(localStorage.getItem(FRESH_KEY) || "null");
+    if (fresh && fresh.updated > d.updated) {
+      const f = await fetch(rawUrl(fresh.sha)).then(r => r.json()).catch(() => null);
+      if (f) { setData(f); return; }
+    }
+    setData(d);
   } catch (e) {
     document.getElementById("meta").textContent = "שגיאה בטעינת המחירים";
-    return;
   }
+}
+
+function setData(d) {
+  DATA = d; CHAINS = d.chains; ITEMS = d.items;
   INDEX = Object.entries(ITEMS).map(([code, e]) => [code, norm(e.n + " " + (e.m || "")), e.p.filter(p => p != null).length]);
   const updated = new Date(DATA.updated).toLocaleString("he-IL", {dateStyle: "short", timeStyle: "short"});
   let meta = `מחירים עודכנו: ${updated} · ${CHAINS.map(c => c.name).join(" · ")}`;
@@ -162,6 +190,7 @@ function search(q) {
 function render() {
   const el = document.getElementById("compare");
   const codes = Object.keys(basket).filter(c => ITEMS[c]);
+  document.getElementById("refreshBox").style.display = codes.length ? "" : "none";
   if (!codes.length) { el.className = "empty"; el.innerHTML = "הסל ריק. חפש מוצרים והוסף אותם עם ➕"; return; }
   el.className = "";
   const totals = CHAINS.map(() => 0), missing = CHAINS.map(() => 0);
@@ -170,7 +199,16 @@ function render() {
     const valid = e.p.filter(p => p != null);
     const min = valid.length ? Math.min(...valid) : null;
     const cells = CHAINS.map((c, i) => {
-      if (e.p[i] == null) { missing[i]++; return `<td class="num missing">חסר</td>`; }
+      if (e.p[i] == null) {
+        const alt = subOf(i, code);
+        if (alt) {
+          const t = ITEMS[alt].p[i] * q; totals[i] += t;
+          return `<td class="num">🔁 ${fmt(t)}<div class="small">${esc(ITEMS[alt].n)}</div>
+            <button class="small" data-unsub="${i}|${code}" title="בטל חלופה">✕ בטל</button></td>`;
+        }
+        missing[i]++;
+        return `<td class="num missing">חסר<br><button class="small" data-alt="${i}|${code}">הצע חלופה</button></td>`;
+      }
       const t = e.p[i] * q; totals[i] += t;
       const cheap = e.p[i] === min && valid.length > 1 ? "cheap" : "";
       return `<td class="num ${cheap}">${fmt(t)}</td>`;
@@ -204,6 +242,7 @@ function render() {
     ${cheapestItems !== best ? `<div class="small" style="margin-top:6px">מחיר המוצרים בלבד (בלי משלוח) הכי זול ב: ${esc(CHAINS[cheapestItems].name)}, ${fmt(totals[cheapestItems])}</div>` : ""}
     ${delivery.some(d => d == null) ? '<div class="warn">* דמי המשלוח לא ידועים ולא נכללו בסכום. רשת כזו לא נבחרת כ"זולה ביותר".</div>' : ""}
     <div class="warn">המחירים הם מחירים רגילים, ללא מבצעים ומועדון.</div>
+    ${missing.some(Boolean) ? '<div class="small" style="margin-top:6px">💡 ליד כל "חסר" אפשר ללחוץ "הצע חלופה". החלופה תיכנס לחישוב.</div>' : ""}
     <div class="row">
       <a class="primary" href="${ramiLevyLink(codes)}" target="_blank" rel="noopener"
          style="text-decoration:none;padding:8px 12px;border-radius:8px;background:var(--accent);color:#fff">🛒 מלא עגלה ברמי לוי</a>
@@ -214,7 +253,11 @@ function render() {
 // Link that opens Rami Levy with the basket; the userscript there fills the cart.
 function ramiLevyLink(codes) {
   const clean = s => String(s || "").replace(/[,:#&]/g, " ").slice(0, 40);
-  const list = codes.map(c => `${c}:${basket[c]}:${clean(ITEMS[c].n)}`).join(",");
+  const rl = CHAINS.findIndex(c => c.id === "ramilevy");
+  const list = codes.map(c => {
+    const use = rl >= 0 && ITEMS[c].p[rl] == null ? (subOf(rl, c) || c) : c;
+    return `${use}:${basket[c]}:${clean(ITEMS[use].n)}`;
+  }).join(",");
   return "https://www.rami-levy.co.il/he#scx=" + encodeURIComponent(list);
 }
 
@@ -224,11 +267,42 @@ document.addEventListener("click", e => {
   const d = t.dataset;
   if (d.add) { basket[d.add] = (basket[d.add] || 0) + 1; }
   else if (d.inc) { basket[d.inc]++; }
-  else if (d.dec) { basket[d.dec]--; if (basket[d.dec] <= 0) delete basket[d.dec]; }
+  else if (d.dec) { basket[d.dec]--; if (basket[d.dec] <= 0) { delete basket[d.dec]; dropSubs(d.dec); } }
+  else if (d.alt) { const [i, code] = d.alt.split("|"); openAlternatives(+i, code); return; }
+  else if (d.pick) {
+    const [i, code, alt] = d.pick.split("|");
+    (subs[CHAINS[+i].id] ||= {})[code] = alt; saveSubs();
+    document.getElementById("altDlg").close();
+  }
+  else if (d.unsub) { const [i, code] = d.unsub.split("|"); delete subs[CHAINS[+i].id]?.[code]; saveSubs(); }
   else return;
   saveBasket(); render(); search(document.getElementById("q").value);
 });
-document.getElementById("clear").onclick = () => { if (confirm("לרוקן את הסל?")) { basket = {}; saveBasket(); render(); } };
+document.getElementById("clear").onclick = () => { if (confirm("לרוקן את הסל?")) { basket = {}; subs = {}; saveBasket(); saveSubs(); render(); } };
+function dropSubs(code) { for (const c in subs) delete subs[c][code]; saveSubs(); }
+
+// Similar products from the same chain, for a product it doesn't sell.
+function openAlternatives(i, code) {
+  const o = ITEMS[code];
+  const ref = {name: o.n, maker: o.m, q: o.q, price: o.p.find(x => x != null)};
+  const cands = [];
+  for (const [c, e] of Object.entries(ITEMS)) {
+    if (c === code || e.p[i] == null) continue;
+    const s = similarity(ref, {name: e.n, maker: e.m, q: e.q, price: e.p[i]});
+    if (s >= SIM_THRESHOLD) cands.push([s, c]);
+  }
+  cands.sort((a, b) => b[0] - a[0]);
+  const body = document.getElementById("altBody");
+  body.innerHTML = `<h2>חלופה ל: ${esc(o.n)}</h2><div class="small">ב${esc(CHAINS[i].name)} · ${esc(o.q || "")}</div>` +
+    (cands.length ? cands.slice(0, 6).map(([s, c]) => {
+      const e = ITEMS[c];
+      return `<div class="res"><div class="info"><div class="name">${esc(e.n)}</div>
+        <div class="sub">${esc(e.m || "")} · ${esc(e.q || "")}</div>
+        <div class="prices"><span class="min">${fmt(e.p[i])}</span><span>${unitPriceText(e.p[i], e.q, e.n)}</span><span>התאמה ${Math.round(s * 100)}%</span></div></div>
+        <button class="primary" data-pick="${i}|${code}|${c}">בחר</button></div>`;
+    }).join("") : '<p class="empty">לא נמצאה חלופה מספיק דומה ברשת הזו.</p>');
+  document.getElementById("altDlg").showModal();
+}
 document.getElementById("share").onclick = async () => {
   const code = Object.entries(basket).map(([c, q]) => `${c}:${q}`).join(",");
   if (!code) return;
@@ -290,10 +364,10 @@ async function refreshPrices() {
     if (!r.ok) throw new Error("dispatch " + r.status);
 
     // 1) Wait for the download run to finish.
-    say("מוריד מחירים מהרשתות… (כדקה)");
+    say("מוריד מחירים מהרשתות… (פחות מדקה)");
     let run = null;
-    for (let i = 0; i < 90; i++) {
-      await sleep(5000);
+    for (let i = 0; i < 150; i++) {
+      await sleep(3000);
       const j = await (await gh(`/actions/workflows/${WORKFLOW}/runs?event=workflow_dispatch&per_page=5`)).json();
       run = (j.workflow_runs || []).find(x => new Date(x.created_at).getTime() > started - 60000);
       if (run && run.status === "completed") break;
@@ -301,24 +375,51 @@ async function refreshPrices() {
     if (!run || run.status !== "completed") throw new Error("timeout");
     if (run.conclusion !== "success") { say("❌ העדכון נכשל. נסה שוב מאוחר יותר."); return; }
 
-    // 2) Wait for the site to publish the new prices.
-    say("מפרסם את המחירים החדשים… (1–2 דקות)");
-    for (let i = 0; i < 40; i++) {
-      await sleep(8000);
-      const d = await fetch("data/prices.json?t=" + Date.now(), {cache: "no-store"}).then(r => r.json()).catch(() => null);
-      if (d && d.updated !== before) {
-        await loadData(); render(); search(document.getElementById("q").value);
-        say("✅ המחירים עודכנו");
-        return;
-      }
+    // 2) Read the new prices straight from GitHub (no waiting for the site to republish).
+    say("טוען את המחירים החדשים…");
+    let fresh = null, sha = null;
+    for (let i = 0; i < 10 && !fresh; i++) {
+      const c = await (await gh("/commits/main")).json();
+      sha = c.sha;
+      const d = await fetch(rawUrl(sha)).then(r => r.json()).catch(() => null);
+      if (d && d.updated !== before) fresh = d; else await sleep(3000);
     }
-    say("העדכון הסתיים. אם המחירים לא השתנו, רענן את הדף בעוד דקה.");
+    if (!fresh) { say("העדכון הסתיים, אבל המחירים החדשים עוד לא זמינים. רענן את הדף בעוד דקה."); return; }
+    const oldItems = ITEMS, oldChains = CHAINS;
+    localStorage.setItem(FRESH_KEY, JSON.stringify({sha, updated: fresh.updated}));
+    setData(fresh); render(); search(document.getElementById("q").value);
+    showChanges(oldItems, oldChains);
   } catch (e) {
     say("❌ שגיאה בעדכון. בדוק חיבור לאינטרנט ונסה שוב.");
   } finally {
     refreshBtn.disabled = false;
   }
 }
+
+function rawUrl(sha) { return `https://raw.githubusercontent.com/${REPO}/${sha}/docs/data/prices.json`; }
+
+// After a refresh: list only what changed for the products in the basket (and their substitutes).
+function showChanges(oldItems, oldChains) {
+  const lines = [];
+  const codes = new Set(Object.keys(basket));
+  for (const c in subs) for (const k in subs[c]) if (codes.has(k)) codes.add(subs[c][k]);
+  for (const code of codes) {
+    const n = ITEMS[code], o = oldItems[code];
+    if (!n || !o) continue;
+    CHAINS.forEach((ch, i) => {
+      const oi = oldChains.findIndex(x => x.id === ch.id);
+      const before = oi >= 0 ? o.p[oi] : null, after = n.p[i];
+      if (before === after) return;
+      if (after == null) lines.push(`⛔ ${esc(n.n)}: כבר לא נמכר ב${esc(ch.name)}`);
+      else if (before == null) lines.push(`🆕 ${esc(n.n)}: נמכר עכשיו ב${esc(ch.name)} (${fmt(after)})`);
+      else lines.push(`${after > before ? "🔺" : "🔻"} ${esc(n.n)} ב${esc(ch.name)}: ${fmt(before)} ← ${fmt(after)}`);
+    });
+  }
+  refreshMsg.innerHTML = "✅ המחירים עודכנו. " + (lines.length
+    ? `${lines.length} שינויים בסל:<ul style="margin:4px 0;padding-right:18px">${lines.map(l => `<li>${l}</li>`).join("")}</ul>`
+    : "אין שינויים במחירי הסל.");
+}
+
 refreshBtn.onclick = refreshPrices;
 
 init();
