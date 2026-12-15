@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         רמי לוי - מילוי עגלה מהשוואת המחירים
 // @namespace    https://tzachi9164-spec.github.io/shopping-compare/
-// @version      0.2.0
+// @version      0.2.1
 // @description  ממלא את העגלה באתר רמי לוי לפי הסל מדף ההשוואה, ועוצר לפני התשלום.
 // @match        https://www.rami-levy.co.il/*
 // @run-at       document-start
@@ -25,8 +25,10 @@
  *    where the site merges it into the visible cart. The script never touches payment.
  * 5. UI: a small progress note while filling; a dialog only when a decision is
  *    needed; on checkout a small 🛒 button with the summary and the learning log.
- * 6. Learning log (checkout page only): the shape of the site's requests, without
- *    personal values, to build automatic delivery-slot choice later.
+ * 6. Learning log (checkout page only, and only after "הפעל מצב למידה"): the shape of
+ *    the site's requests, without personal values, to build automatic delivery-slot choice later.
+ * 7. Dormant by default: the request hooks are installed only while a fill is pending
+ *    or learning mode is on, so normal browsing (and checkout) is left untouched.
  */
 (function () {
   "use strict";
@@ -37,7 +39,10 @@
   const CATALOG_URL = "https://www.rami-levy.co.il/api/catalog";
   const CART_URL = "https://www.rami-levy.co.il/api/v2/cart";
   const CHECKOUT_PATH = "/he/dashboard/checkout";
+  const KEY_LEARN = "scx.learn";  // sessionStorage: learning mode for this tab only
   const onCheckout = () => location.pathname.startsWith(CHECKOUT_PATH);
+  const learning = sessionStorage.getItem(KEY_LEARN) === "1";
+  const fillPending = /scx=/.test(location.hash) || (!!localStorage.getItem(KEY_PENDING) && !onCheckout());
 
   // ---------- 1. Capture login headers and store id from the site's own requests ----------
   const auth = { authorization: null, ecomtoken: null, store: null };
@@ -56,6 +61,9 @@
   }
   const isRamiLevy = url => /(^|\.)rami-levy\.co\.il$/.test(new URL(url, location.href).hostname);
 
+  const origFetch = W.fetch;
+  if (fillPending || learning) installHooks();
+  function installHooks() {
   const origOpen = XMLHttpRequest.prototype.open;
   const origSetHeader = XMLHttpRequest.prototype.setRequestHeader;
   const origSend = XMLHttpRequest.prototype.send;
@@ -72,12 +80,14 @@
       const info = this._scx;
       if (info && isRamiLevy(info.url)) {
         noteBody(body);
-        this.addEventListener("load", () => learn(info.method, info.url, body, this.responseText));
+        if (learning) this.addEventListener("load", () => {
+          const t = this.responseType === "" || this.responseType === "text" ? this.responseText : null;
+          learn(info.method, info.url, body, t);
+        });
       }
     } catch (e) { /* ignore */ }
     return origSend.apply(this, arguments);
   };
-  const origFetch = W.fetch;
   W.fetch = function (input, init) {
     try {
       const url = typeof input === "string" ? input : input.url;
@@ -86,12 +96,13 @@
         if (input instanceof Request) noteHeaders(input.headers);
         noteBody(init && init.body);
         const p = origFetch.apply(this, arguments);
-        p.then(r => r.clone().text()).then(t => learn((init && init.method) || "GET", url, init && init.body, t)).catch(() => {});
+        if (learning) p.then(r => r.clone().text()).then(t => learn((init && init.method) || "GET", url, init && init.body, t)).catch(() => {});
         return p;
       }
     } catch (e) { /* never break the site */ }
     return origFetch.apply(this, arguments);
   };
+  }
 
   // ---------- 2. Learning log: shape only, no personal values ----------
   const PERSONAL_KEY = /token|auth|password|phone|mail|card|cvv|address|street|apartment|floor|entrance|zip|name|first|last|identity|id_number|tz|birth|accounting|coupon/i;
@@ -114,7 +125,7 @@
     return v;
   }
   function learn(method, url, reqBody, respText) {
-    if (!onCheckout()) return;
+    if (!learning || !onCheckout()) return;
     try {
       const u = new URL(url, location.href);
       if (/\.(js|css|png|jpe?g|svg|webp|woff2?|json)$/i.test(u.pathname) || /cdn-cgi|static\/menu|api\/menu/.test(u.pathname)) return;
@@ -320,13 +331,16 @@
   }
   function checkoutButton() {
     const s = JSON.parse(localStorage.getItem(KEY_SUMMARY) || "null");
-    if (!s || Date.now() - s.at > 6 * 3600 * 1000) return;
+    if (!learning && (!s || Date.now() - s.at > 6 * 3600 * 1000)) return;
     fab = document.createElement("button");
     fab.textContent = "🛒";
     fab.title = "סיכום מילוי העגלה";
     fab.style.cssText = BASE + "left:10px;bottom:90px;width:48px;height:48px;border-radius:50%;border:0;background:#1f6feb;color:#fff;font-size:22px;box-shadow:0 3px 12px rgba(0,0,0,.3)";
+    if (learning) fab.style.background = "#c2410c";
     fab.onclick = () => (sheet ? closeSheet() : openSheet(s));
     root().appendChild(fab);
+    if (learning) { toast("🔴 מצב למידה פעיל. בחר מועד משלוח, ואז 🛒 ← העתק רישום"); setTimeout(hideToast, 6000); return; }
+    if (!s) return;
     const problems = s.missing.length + s.rejected;
     toast(problems ? `⚠️ העגלה מולאה, עם ${problems} בעיות. לחץ 🛒 לפרטים` : `✅ העגלה מולאה (${s.added.length + s.replaced.length} מוצרים)`);
     setTimeout(hideToast, 5000);
@@ -336,23 +350,29 @@
     const li = arr => arr.map(x => `<li>${x}</li>`).join("");
     sheet = document.createElement("div");
     sheet.style.cssText = BASE + "left:8px;right:8px;bottom:146px;max-height:55vh;overflow:auto;background:#fff;border:2px solid #1f6feb;border-radius:12px;padding:12px;box-shadow:0 6px 24px rgba(0,0,0,.25)";
-    sheet.innerHTML = `<div style="display:flex;justify-content:space-between"><b>✅ סיכום המילוי</b><button data-min style="${btnStyle};margin:0">מזער ⬇</button></div>
-      <div>נכנסו לעגלה: ${s.added.length + s.replaced.length} מוצרים${s.total != null ? ` · מוצרים לפי האתר: ${money(s.total)}` : ""}</div>
+    sheet.innerHTML = `<div style="display:flex;justify-content:space-between"><b>${s ? "✅ סיכום המילוי" : "🔴 מצב למידה"}</b><button data-min style="${btnStyle};margin:0">מזער ⬇</button></div>
+      ${s ? `<div>נכנסו לעגלה: ${s.added.length + s.replaced.length} מוצרים${s.total != null ? ` · מוצרים לפי האתר: ${money(s.total)}` : ""}</div>
       ${s.replaced.length ? `<div style="margin-top:6px">🔁 הוחלפו:<ul style="margin:2px 0;padding-right:18px">${li(s.replaced.map(r => `${esc(r.from)} ← ${esc(r.to)}`))}</ul></div>` : ""}
       ${s.missing.length ? `<div style="margin-top:6px">⛔ לא נכנסו:<ul style="margin:2px 0;padding-right:18px">${li(s.missing.map(esc))}</ul></div>` : ""}
       ${s.rejected ? `<div style="color:#9a5b00">⚠️ ${s.rejected} מוצרים לא התקבלו באתר. בדוק את העגלה.</div>` : ""}
-      <div style="margin-top:8px;color:#555;font-size:14px">אם העגלה נראית ריקה, רענן את הדף.<br>
-      <b>לבניית בחירת מועד אוטומטית:</b> מזער את החלון, בחר מועד משלוח ידנית, ואז לחץ שוב 🛒 ו"העתק רישום". (נרשמו: <span data-logcount>0</span>)</div>
-      <button data-copy style="${btnStyle}">📋 העתק רישום</button><button data-done style="${btnStyle}">סיימתי, הסתר</button>
+      <div style="margin-top:8px;color:#555;font-size:14px">אם העגלה נראית ריקה, רענן את הדף.</div>` : ""}
+      ${learning ? `<div style="margin-top:8px;color:#555;font-size:14px">מזער את החלון, בחר מועד משלוח ידנית, ואז לחץ שוב 🛒 ו"העתק רישום". (נרשמו: <span data-logcount>0</span>)</div>
+      <button data-copy style="${btnStyle}">📋 העתק רישום</button><button data-learnoff style="${btnStyle}">כבה מצב למידה</button>`
+      : `<div style="margin-top:8px;color:#555;font-size:14px"><b>לבניית בחירת מועד אוטומטית:</b> לחץ "הפעל מצב למידה" (הדף ייטען מחדש).</div>
+      <button data-learnon style="${btnStyle}">🔴 הפעל מצב למידה</button>`}
+      ${s ? `<button data-done style="${btnStyle}">סיימתי, הסתר</button>` : ""}
       <div data-msg style="font-size:13px;color:#555"></div>`;
     sheet.querySelector("[data-min]").onclick = closeSheet;
-    sheet.querySelector("[data-done]").onclick = () => { localStorage.removeItem(KEY_SUMMARY); closeSheet(); fab.remove(); };
-    sheet.querySelector("[data-copy]").onclick = async () => {
+    const on = (sel, fn) => { const el = sheet.querySelector(sel); if (el) el.onclick = fn; };
+    on("[data-done]", () => { localStorage.removeItem(KEY_SUMMARY); closeSheet(); if (!learning) fab.remove(); });
+    on("[data-learnon]", () => { sessionStorage.setItem(KEY_LEARN, "1"); localStorage.setItem(KEY_LOG, "[]"); location.reload(); });
+    on("[data-learnoff]", () => { sessionStorage.removeItem(KEY_LEARN); location.reload(); });
+    on("[data-copy]", async () => {
       const text = "RL-LOG " + localStorage.getItem(KEY_LOG);
       const msg = sheet.querySelector("[data-msg]");
       try { await navigator.clipboard.writeText(text); msg.textContent = "הועתק ✅ הדבק בצ'אט עם Claude."; }
       catch (e) { msg.innerHTML = '<textarea style="width:100%;height:120px" readonly>' + esc(text) + "</textarea>סמן הכול והעתק."; }
-    };
+    });
     root().appendChild(sheet);
     updateLogCount();
   }
