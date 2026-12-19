@@ -1,0 +1,151 @@
+<!DOCTYPE html>
+<html lang="he" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>הדילים שלי</title>
+<style>
+  :root { --bg:#f6f7f9; --card:#fff; --ink:#1d232b; --muted:#6b7480; --line:#e3e6ea; --accent:#1f6feb; --good:#127a3a; --goodbg:#e4f5ea; }
+  * { box-sizing:border-box; }
+  body { margin:0; font-family:system-ui, -apple-system, "Segoe UI", Arial, sans-serif; background:var(--bg); color:var(--ink); font-size:15px; }
+  .widget { max-width:420px; margin:12px auto; background:var(--card); border:1px solid var(--line); border-radius:16px; overflow:hidden; }
+  .top { padding:12px 14px 8px; display:flex; align-items:baseline; justify-content:space-between; gap:8px; }
+  .top h1 { margin:0; font-size:17px; }
+  .top .meta { color:var(--muted); font-size:12px; }
+  .tabs { display:flex; gap:6px; padding:0 14px 8px; }
+  .tabs button { flex:1; }
+  button { font:inherit; border:1px solid var(--line); background:#fff; border-radius:8px; padding:6px 10px; cursor:pointer; }
+  button.on { background:var(--accent); color:#fff; border-color:var(--accent); }
+  .list { padding:0 8px 8px; display:grid; gap:6px; }
+  .deal { display:flex; gap:10px; align-items:center; border:1px solid var(--line); border-radius:10px; padding:8px 10px; }
+  .deal .info { flex:1; min-width:0; }
+  .deal .name { font-weight:600; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .deal .sub { color:var(--muted); font-size:12px; }
+  .deal .best { text-align:center; min-width:84px; }
+  .deal .price { color:var(--good); font-weight:700; font-size:18px; }
+  .deal .chain { font-size:12px; color:var(--muted); }
+  .save { display:inline-block; background:var(--goodbg); color:var(--good); font-size:12px; font-weight:600; border-radius:6px; padding:1px 6px; margin-top:2px; }
+  .x { border:none; background:none; color:var(--muted); font-size:16px; padding:2px 4px; }
+  .empty { color:var(--muted); padding:12px 8px; text-align:center; font-size:14px; }
+  .add { padding:8px 14px 12px; border-top:1px solid var(--line); }
+  .add input { width:100%; padding:10px; font-size:16px; border:1px solid var(--line); border-radius:8px; }
+  .results { display:grid; gap:4px; margin-top:6px; max-height:260px; overflow:auto; }
+  .res { display:flex; align-items:center; gap:8px; padding:6px 8px; border:1px solid var(--line); border-radius:8px; cursor:pointer; }
+  .res .info { flex:1; min-width:0; }
+  .res:hover { background:#fafbfc; }
+  .foot { padding:0 14px 12px; color:var(--muted); font-size:11px; }
+  .foot a { color:var(--accent); }
+</style>
+</head>
+<body>
+<div class="widget">
+  <div class="top">
+    <h1>🔥 הדילים שלי</h1>
+    <span class="meta" id="meta">טוען…</span>
+  </div>
+  <div class="tabs">
+    <button id="tabMine" class="on">המוצרים שלי</button>
+    <button id="tabGaps">פערים גדולים</button>
+  </div>
+  <div class="list" id="list"></div>
+  <div class="add" id="addBox">
+    <input type="search" id="q" placeholder="➕ הוסף מוצר למעקב, למשל: קפה" autocomplete="off">
+    <div class="results" id="results"></div>
+  </div>
+  <div class="foot">
+    מחירים רגילים בלבד, בלי מבצעים ומחירי מועדון. "חיסכון" = ההפרש מהרשת היקרה ביותר שמוכרת את המוצר.
+    · <a href="index.html">לאתר ההשוואה</a>
+  </div>
+</div>
+
+<script>
+const WATCH_KEY = "dealWatch";
+let data = null, chains = [], tab = "mine";
+let watch = JSON.parse(localStorage.getItem(WATCH_KEY) || "[]");
+const save = () => localStorage.setItem(WATCH_KEY, JSON.stringify(watch));
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const money = v => "₪" + v.toFixed(2);
+
+// Cheapest chain, and the saving against the dearest chain that sells the item.
+function deal(code) {
+  const it = data.items[code];
+  if (!it) return null;
+  const offers = it.p.map((v, i) => ({v, i})).filter(o => o.v != null && o.v > 0);
+  if (!offers.length) return null;
+  offers.sort((a, b) => a.v - b.v);
+  const lo = offers[0], hi = offers[offers.length - 1];
+  return { code, it, lo, hi, saving: hi.v - lo.v, pct: hi.v > 0 ? (hi.v - lo.v) / hi.v : 0, n: offers.length };
+}
+
+function row(d, removable) {
+  const chain = chains[d.lo.i] ? chains[d.lo.i].name : "";
+  const sub = [d.it.m, d.it.q].filter(Boolean).join(" · ");
+  const saving = d.n > 1 && d.saving > 0.005
+    ? `<span class="save">חוסך ${money(d.saving)} (${Math.round(d.pct * 100)}%)</span>`
+    : `<span class="sub">${d.n > 1 ? "אותו מחיר בכל הרשתות" : "נמכר רק ברשת אחת"}</span>`;
+  return `<div class="deal">
+    <div class="info"><div class="name" title="${esc(d.it.n)}">${esc(d.it.n)}</div>
+      <div class="sub">${esc(sub)}</div>${saving}</div>
+    <div class="best"><div class="price">${money(d.lo.v)}</div><div class="chain">${esc(chain)}</div></div>
+    ${removable ? `<button class="x" data-del="${esc(d.code)}" title="הסר">✕</button>` : ""}
+  </div>`;
+}
+
+function render() {
+  $("tabMine").classList.toggle("on", tab === "mine");
+  $("tabGaps").classList.toggle("on", tab === "gaps");
+  $("addBox").style.display = tab === "mine" ? "" : "none";
+  if (!data) return;
+  let html = "";
+  if (tab === "mine") {
+    const ds = watch.map(deal).filter(Boolean).sort((a, b) => b.saving - a.saving);
+    html = ds.length ? ds.map(d => row(d, true)).join("")
+      : `<div class="empty">עוד לא בחרת מוצרים. חפש למטה והוסף את מה שאתה קונה בדרך כלל.</div>`;
+  } else {
+    // Items sold by at least two chains, ranked by percent gap. Skip sold-by-weight items and
+    // tiny prices, where a gap says little.
+    const ds = Object.keys(data.items).map(deal)
+      .filter(d => d && d.n >= 2 && !d.it.w && d.hi.v >= 5 && d.saving >= 2)
+      .sort((a, b) => b.pct - a.pct).slice(0, 15);
+    html = ds.length ? ds.map(d => row(d, false)).join("") : `<div class="empty">לא נמצאו פערים.</div>`;
+  }
+  $("list").innerHTML = html;
+}
+
+function search() {
+  const q = $("q").value.trim();
+  if (q.length < 2 || !data) { $("results").innerHTML = ""; return; }
+  const words = q.split(/\s+/);
+  const out = [];
+  for (const [code, it] of Object.entries(data.items)) {
+    const hay = (it.n + " " + (it.m || "") + " " + code);
+    if (words.every(w => hay.includes(w))) { out.push(code); if (out.length >= 30) break; }
+  }
+  $("results").innerHTML = out.map(code => {
+    const d = deal(code); if (!d) return "";
+    const on = watch.includes(code);
+    return `<div class="res" data-add="${esc(code)}"><div class="info"><div>${esc(d.it.n)}</div>
+      <div class="sub">${esc(d.it.q || "")} · מ-${money(d.lo.v)}</div></div><span>${on ? "✔️" : "➕"}</span></div>`;
+  }).join("") || `<div class="empty">לא נמצא.</div>`;
+}
+
+document.addEventListener("click", e => {
+  const add = e.target.closest("[data-add]"), del = e.target.closest("[data-del]");
+  if (add) { const c = add.dataset.add; if (!watch.includes(c)) { watch.push(c); save(); } search(); render(); }
+  if (del) { watch = watch.filter(c => c !== del.dataset.del); save(); render(); }
+});
+$("q").addEventListener("input", search);
+$("tabMine").onclick = () => { tab = "mine"; render(); };
+$("tabGaps").onclick = () => { tab = "gaps"; render(); };
+
+fetch("data/prices.json", {cache: "no-store"}).then(r => r.json()).then(d => {
+  data = d; chains = d.chains || [];
+  const t = new Date(d.updated);
+  $("meta").textContent = "עודכן " + (isNaN(t) ? d.updated : t.toLocaleDateString("he-IL"));
+  render();
+}).catch(() => { $("meta").textContent = "שגיאה בטעינת המחירים"; });
+render();
+</script>
+</body>
+</html>
