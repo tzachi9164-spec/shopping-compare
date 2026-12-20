@@ -189,6 +189,22 @@ function search(q) {
   }).join("") + (hits.length > 15 ? `<div class="small">מוצגות 15 מתוך ${hits.length} תוצאות. כדאי לדייק את החיפוש.</div>` : "");
 }
 
+// Size of a product for unit-price comparison: grams, ml, or a count of units (>1).
+function sizeOf(e) {
+  const s = simSize(e.q, e.n);
+  if (s) return s;
+  const m = String(e.q || "").match(/(\d+(?:\.\d+)?)\s*יח/);
+  return m && parseFloat(m[1]) > 1 ? { v: parseFloat(m[1]), u: "u" } : null;
+}
+// How a substitute counts: the same amount as the original (by unit price) when both
+// sizes are known in the same unit; otherwise by package price. packs = what to buy.
+function subCost(code, alt, i, q) {
+  const so = sizeOf(ITEMS[code]), sa = sizeOf(ITEMS[alt]), price = ITEMS[alt].p[i];
+  const f = so && sa && so.u === sa.u ? so.v / sa.v : null;
+  if (f && f >= 0.05 && f <= 20) return { cost: price * f * q, packs: Math.max(1, Math.ceil(f * q - 1e-9)), byUnit: true };
+  return { cost: price * q, packs: q, byUnit: false };
+}
+
 function render() {
   const el = document.getElementById("compare");
   const codes = Object.keys(basket).filter(c => ITEMS[c]);
@@ -196,6 +212,7 @@ function render() {
   if (!codes.length) { el.className = "empty"; el.innerHTML = "הסל ריק. חפש מוצרים והוסף אותם עם ➕"; return; }
   el.className = "";
   const totals = CHAINS.map(() => 0), missing = CHAINS.map(() => 0);
+  let subsByUnit = 0, subsByPack = 0;
   // A chain with no prices at all (e.g. newly added, source down) is shown but not compared.
   const noData = CHAINS.map(c => !c.ok && !c.stale);
   const rows = codes.map(code => {
@@ -207,7 +224,8 @@ function render() {
       if (e.p[i] == null) {
         const alt = subOf(i, code);
         if (alt) {
-          const t = ITEMS[alt].p[i] * q; totals[i] += t;
+          const sc = subCost(code, alt, i, q), t = sc.cost; totals[i] += t;
+          sc.byUnit ? subsByUnit++ : subsByPack++;
           return `<td class="num">🔁 ${fmt(t)}<div class="small">${esc(ITEMS[alt].n)}</div>
             <button class="small" data-unsub="${i}|${code}" title="בטל חלופה">✕ בטל</button></td>`;
         }
@@ -248,6 +266,8 @@ function render() {
     ${cheapestItems !== best ? `<div class="small" style="margin-top:6px">מחיר המוצרים בלבד (בלי משלוח) הכי זול ב: ${esc(CHAINS[cheapestItems].name)}, ${fmt(totals[cheapestItems])}</div>` : ""}
     ${delivery.some(d => d == null) ? '<div class="warn">* דמי המשלוח לא ידועים ולא נכללו בסכום. רשת כזו לא נבחרת כ"זולה ביותר".</div>' : ""}
     <div class="warn">המחירים הם מחירים רגילים, ללא מבצעים ומועדון.</div>
+    ${subsByUnit ? `<div class="small" style="margin-top:6px">🔁 כולל ${subsByUnit} חלופות, מחושבות לפי מחיר לכמות שווה (גרם/ליטר/יחידות) כמו המוצר המקורי.</div>` : ""}
+    ${subsByPack ? `<div class="warn">⚠️ ${subsByPack} חלופות מחושבות לפי מחיר אריזה, כי אין גודל שאפשר להשוות.</div>` : ""}
     ${missing.some(Boolean) ? '<div class="small" style="margin-top:6px">💡 ליד כל "חסר" אפשר ללחוץ "הצע חלופה". החלופה תיכנס לחישוב.</div>' : ""}
     <div class="row">
       <a class="primary" href="${ramiLevyLink(codes)}" target="_blank" rel="noopener"
@@ -261,8 +281,9 @@ function ramiLevyLink(codes) {
   const clean = s => String(s || "").replace(/[,:#&]/g, " ").slice(0, 40);
   const rl = CHAINS.findIndex(c => c.id === "ramilevy");
   const list = codes.map(c => {
-    const use = rl >= 0 && ITEMS[c].p[rl] == null ? (subOf(rl, c) || c) : c;
-    return `${use}:${basket[c]}:${clean(ITEMS[use].n)}`;
+    const alt = rl >= 0 && ITEMS[c].p[rl] == null ? subOf(rl, c) : null;
+    const use = alt || c, qty = alt ? subCost(c, alt, rl, basket[c]).packs : basket[c];
+    return `${use}:${qty}:${clean(ITEMS[use].n)}`;
   }).join(",");
   return "https://www.rami-levy.co.il/he#scx=" + encodeURIComponent(list);
 }
