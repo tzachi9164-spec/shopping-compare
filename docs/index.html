@@ -158,8 +158,10 @@ function setData(d) {
   INDEX = Object.entries(ITEMS).map(([code, e]) => [code, norm(e.n + " " + (e.m || "")), e.p.filter(p => p != null).length]);
   const updated = new Date(DATA.updated).toLocaleString("he-IL", {dateStyle: "short", timeStyle: "short"});
   let meta = `מחירים עודכנו: ${updated} · ${CHAINS.map(c => c.name).join(" · ")}`;
-  const stale = CHAINS.filter(c => c.stale || !c.ok).map(c => c.name);
+  const stale = CHAINS.filter(c => c.stale).map(c => c.name);
   if (stale.length) meta += ` · ⚠️ לא עודכן היום: ${stale.join(", ")}`;
+  const none = CHAINS.filter(c => !c.ok && !c.stale).map(c => c.name);
+  if (none.length) meta += ` · ⛔ אין נתונים: ${none.join(", ")}`;
   document.getElementById("meta").textContent = meta;
 }
 
@@ -194,11 +196,14 @@ function render() {
   if (!codes.length) { el.className = "empty"; el.innerHTML = "הסל ריק. חפש מוצרים והוסף אותם עם ➕"; return; }
   el.className = "";
   const totals = CHAINS.map(() => 0), missing = CHAINS.map(() => 0);
+  // A chain with no prices at all (e.g. newly added, source down) is shown but not compared.
+  const noData = CHAINS.map(c => !c.ok && !c.stale);
   const rows = codes.map(code => {
     const e = ITEMS[code], q = basket[code];
     const valid = e.p.filter(p => p != null);
     const min = valid.length ? Math.min(...valid) : null;
     const cells = CHAINS.map((c, i) => {
+      if (noData[i]) return `<td class="num small">—</td>`;
       if (e.p[i] == null) {
         const alt = subOf(i, code);
         if (alt) {
@@ -222,13 +227,14 @@ function render() {
   // Best = fewest missing items, then lowest total. Chains with an unknown
   // delivery fee can't be compared fairly, so they compete only if no chain has a known fee.
   const known = CHAINS.map((c, i) => delivery[i] != null);
-  const pool = CHAINS.map((c, i) => i).filter(i => known[i] || !known.some(Boolean));
+  const live = CHAINS.map((c, i) => i).filter(i => !noData[i]);
+  const pool = live.filter(i => known[i] || !live.some(j => known[j]));
   let best = pool[0];
   pool.forEach(i => { if (missing[i] < missing[best] || (missing[i] === missing[best] && grand[i] < grand[best])) best = i; });
-  let cheapestItems = 0;
-  CHAINS.forEach((c, i) => { if (missing[i] < missing[cheapestItems] || (missing[i] === missing[cheapestItems] && totals[i] < totals[cheapestItems])) cheapestItems = i; });
-  const head = CHAINS.map(c => `<th class="num">${esc(c.name)}</th>`).join("");
-  const foot = (label, arr, f) => `<tr class="best-row"><td colspan="2">${label}</td>${arr.map((v, i) => `<td class="num ${i === best ? "best" : ""}">${f(v, i)}</td>`).join("")}</tr>`;
+  let cheapestItems = live[0];
+  live.forEach(i => { if (missing[i] < missing[cheapestItems] || (missing[i] === missing[cheapestItems] && totals[i] < totals[cheapestItems])) cheapestItems = i; });
+  const head = CHAINS.map((c, i) => `<th class="num">${esc(c.name)}${noData[i] ? '<div class="small">אין נתונים כרגע</div>' : ""}</th>`).join("");
+  const foot = (label, arr, f) => `<tr class="best-row"><td colspan="2">${label}</td>${arr.map((v, i) => `<td class="num ${i === best ? "best" : ""}">${noData[i] ? "—" : f(v, i)}</td>`).join("")}</tr>`;
   el.innerHTML = `<div class="table-wrap"><table>
     <thead><tr><th>מוצר</th><th class="num">כמות</th>${head}</tr></thead>
     <tbody>${rows}</tbody>

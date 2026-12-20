@@ -28,6 +28,9 @@ CHAINS = [
     {"id": "shufersal", "name": "שופרסל אונליין", "source": "shufersal", "store": "413"},
     {"id": "ramilevy", "name": "רמי לוי אונליין", "source": "cerberus", "user": "RamiLevi", "store": "039"},
     {"id": "yohananof", "name": "יוחננוף (סניף ראשל\"צ)", "source": "cerberus", "user": "yohananof", "store": "028"},
+    # Super Dosh publishes under the Fresh Market account; no online store in the files,
+    # so the Holon branch (039) stands in for it.
+    {"id": "superdosh", "name": "סופר דוש (סניף חולון)", "source": "cerberus", "user": "freshmarket", "store": "039"},
 ]
 
 
