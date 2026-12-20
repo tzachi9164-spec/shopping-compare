@@ -51,6 +51,9 @@ def decompress(raw):
     if raw[:2] == b"PK":
         with zipfile.ZipFile(io.BytesIO(raw)) as z:
             return z.read(z.namelist()[0])
+    head = raw[:64].lstrip(b"\xef\xbb\xbf \r\n\t")
+    if not (head.startswith(b"<") or raw[:2] in (b"\xff\xfe", b"\xfe\xff")):
+        raise ValueError("not a gzip, zip or XML file")
     return raw
 
 
@@ -89,12 +92,25 @@ def fetch_cerberus(chain):
     listing = json.loads(get(op, CERB + "/file/json/dir", {
         "sEcho": "1", "iDisplayStart": "0", "iDisplayLength": "100000",
         "sSearch": "PriceFull", "csrftoken": token, "cd": "/"}))
-    files = [f for f in listing["aaData"]
-             if f["name"].lower().startswith("pricefull") and f"-{chain['store']}-" in f["name"]]
-    if not files:
-        raise RuntimeError("no PriceFull file found")
-    files.sort(key=lambda f: f["time"])
-    return decompress(get(op, CERB + "/file/d/" + files[-1]["name"]))
+    # Skip files the server marks as ".locked" (seen Dec 2026: unreadable, encrypted
+    # content). Newest first by the date in the file name, not by the listing time,
+    # which changes when a file is re-marked.
+    store_tag = f"-{chain['store']}-"
+    names = [f["name"] for f in listing["aaData"]
+             if f["name"].lower().startswith("pricefull") and store_tag in f["name"]
+             and f["name"].lower().endswith((".gz", ".xml", ".zip"))]
+    if not names:
+        raise RuntimeError("no readable PriceFull file found")
+    stamp = lambda n: re.sub(r"\D", "", n.split(store_tag, 1)[1])
+    names.sort(key=stamp, reverse=True)
+    last_err = None
+    for name in names[:3]:
+        try:
+            return decompress(get(op, CERB + "/file/d/" + name))
+        except Exception as e:  # damaged file: try the next newest
+            last_err = e
+            print(f"  {chain['id']}: {name} unreadable ({e}), trying older", file=sys.stderr)
+    raise RuntimeError(f"no readable PriceFull file: {last_err}")
 
 
 FETCHERS = {"shufersal": fetch_shufersal, "cerberus": fetch_cerberus}
